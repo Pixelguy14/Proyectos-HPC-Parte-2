@@ -8,13 +8,11 @@
  * @file determinant.cpp
  * @brief det(A) = prod U(i,i) para A = L*U con L unitaria (Doolittle).
  *
- * La función calcular_determinante_omp() calcula el determinante 
- * de una matriz triangular superior U obtenida de la factorización LU 
- * de una matriz A. El determinante se calcula como el producto de los 
- * elementos de la diagonal de U. Se utiliza OpenMP para paralelizar 
- * el cálculo del producto de los elementos de la diagonal, 
- * y se maneja el signo del determinante y la detección de matrices 
- * singulares (cuando algún elemento de la diagonal es cero).
+ * Calcula el determinante de una matriz triangular superior U, que es el 
+ * resultado de la factorización LU de una matriz A. El determinante 
+ * se obtiene como el producto de los elementos de la diagonal principal de U. 
+ * Además, se tiene en cuenta el signo del determinante basado en el número 
+ * de elementos negativos en la diagonal.
  */
 
 void DeterminantResult::print(const std::string& label) const {

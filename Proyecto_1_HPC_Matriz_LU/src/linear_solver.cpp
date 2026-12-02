@@ -40,13 +40,6 @@
  *
  * @throws std::invalid_argument si L no es cuadrada.
  *
- * @note [CORREGIDO] La version original dividia solo en la parte
- *       `Y(i,j) = sum` sin dividir por L(i,i), asumiendo L unitaria
- *       inferior (Doolittle). Se anade la division por L(i,i) para
- *       soportar L triangular general. Para Doolittle L(i,i) = 1.0
- *       exacto en coma flotante, por lo que `sum / 1.0 == sum` bit a
- *       bit y no hay cambio numerico respecto a la version original.
- *
  * @note El trabajo por columna es uniforme (n(n-1)/2 operaciones por
  *       columna), por lo que `schedule(static)` es optimo. No hay
  *       desbalance de carga.
@@ -63,12 +56,12 @@ bool sustitucion_hacia_adelante_omp(const Matrix& L, Matrix& Y, int num_threads)
     // Paralelizacion independiente por columnas j in [0, n-1]
     #pragma omp parallel for num_threads(num_threads) schedule(static)
     for (int j = 0; j < n; ++j) {
-        // [CORREGIDO] Lectura atomica del flag compartido. La version
-        // original hacia `if (singular) continue;` con lectura no atomica
-        // mientras que la escritura ya era `atomic write` -> UB formal
         // segun OpenMP 5.x (las lecturas concurrentes de una variable
         // escrita con atomic deben ser atomicas o estar separadas por
         // un flush/barrier).
+
+        // Anteriormente se hacia `if (singular) continue;` con lectura no atomica
+        // mientras que la escritura ya era `atomic write` -> UB formal
         bool stop = false;
         #pragma omp atomic read
         stop = singular;
@@ -80,7 +73,7 @@ bool sustitucion_hacia_adelante_omp(const Matrix& L, Matrix& Y, int num_threads)
                 sum -= L(i, k) * Y(k, j);
             }
 
-            // [NUEVO] Verificacion de pivote + division por L(i,i).
+            // Verificacion de pivote + division por L(i,i).
             // Para Doolittle L(i,i) == 1.0 exacto, division exacta.
             const double pivot = L(i, i);
             if (std::abs(pivot) < 1e-15) {

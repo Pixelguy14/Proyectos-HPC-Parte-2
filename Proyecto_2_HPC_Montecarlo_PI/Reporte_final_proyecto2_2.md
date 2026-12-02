@@ -23,23 +23,17 @@
 
 ## 1. Introducción
 
-El método de Monte Carlo engloba una familia de técnicas numéricas estocásticas que aproximan soluciones a problemas deterministas o de integración mediante el muestreo masivo de variables pseudoaleatorias [2]. La estimación de la constante $\pi$ constituye un caso de estudio clásico en computación científica: al inscribir un cuadrante de círculo unitario dentro de un cuadrado unitario, la razón entre sus áreas permite aproximar $\pi$ contabilizando la proporción de puntos aleatorios que caen dentro del sector circular [3]. Dado que el error estadístico del estimador decae lentamente a razón de $\mathcal{O}(1/\sqrt{N_E})$ conforme al Teorema del Límite Central, alcanzar alta precisión exige generar cientos o miles de millones de muestras, lo que vuelve indispensable la paralelización en arquitecturas multinúcleo.
+El método de Monte Carlo engloba una familia de técnicas numéricas estocásticas que aproximan soluciones a problemas deterministas o de integración mediante el muestreo masivo de variables pseudoaleatorias [3]. La estimación de la constante $\pi$ constituye un caso de estudio clásico en computación científica: al inscribir un cuadrante de círculo unitario dentro de un cuadrado unitario, la razón entre sus áreas permite aproximar $\pi$ contabilizando la proporción de puntos aleatorios que caen dentro del sector circular [3]. Dado que el error estadístico del estimador decae lentamente a razón de $\mathcal{O}(1/\sqrt{N_E})$ conforme al Teorema del Límite Central [3], alcanzar alta precisión exige generar cientos o miles de millones de muestras, lo que vuelve indispensable la paralelización en arquitecturas multinúcleo.
 
-Sin embargo, al trasladar simulaciones estocásticas a entornos de memoria compartida con OpenMP, surge un cuello de botella crítico en la generación de números pseudoaleatorios. Las funciones estándar de C como `rand()` y `drand48()` almacenan su estado interno en variables `static` dentro del segmento de datos globales (`.data`/`.bss`) del proceso [8]. Cuando múltiples hilos invocan concurrentemente estas rutinas, se producen dos efectos destructivos: corrupción del estado interno por condiciones de carrera o serialización forzada mediante exclusión mutua interna en `glibc`, anulando cualquier ganancia de rendimiento [8]. La propiedad ausente en estas funciones es la **reentrancia**: la capacidad de una subrutina para ser ejecutada simultáneamente por múltiples flujos de control sin interferencia mutua [4], [5].
+Sin embargo, al trasladar simulaciones estocásticas a entornos de memoria compartida con OpenMP, surge un cuello de botella crítico en la generación de números pseudoaleatorios. Las funciones estándar de C como `rand()` y `drand48()` almacenan su estado interno en variables `static` dentro del segmento de datos globales (`.data`/`.bss`) del proceso [8], [9]. Cuando múltiples hilos invocan concurrentemente estas rutinas, se producen dos efectos destructivos: corrupción del estado interno por condiciones de carrera o serialización forzada mediante exclusión mutua interna en la biblioteca estándar, anulando cualquier ganancia de rendimiento [8], [9]. La propiedad ausente en estas funciones es la **reentrancia**: la capacidad de una subrutina para ser ejecutada simultáneamente por múltiples flujos de control sin interferencia mutua [8].
 
-Para superar esta limitación, el **Proyecto 2** transforma el algoritmo `ran2` de *Numerical Recipes in C* [1] en una versión pura y reentrante (`ran2th`), extrayendo sus variables estáticas hacia una estructura de datos explícita (`Ran2State`) instanciada localmente por cada hilo OpenMP e inicializada mediante dispersión por paso primo [6], [7].
+Para superar esta limitación, el **Proyecto 2** transforma el algoritmo `ran2` de *Numerical Recipes* [1] en una versión pura y reentrante (`ran2th`), extrayendo sus variables estáticas hacia una estructura de datos explícita (`Ran2State`) instanciada localmente por cada hilo OpenMP [6], [7] e inicializada mediante una heurística de espaciamiento de semillas por paso primo.
 
 Los objetivos específicos de este trabajo son:
 
 1. Transformar el generador `ran2` (y complementariamente `ran3`) a versiones completamente reentrantes libres de memoria compartida y cerrojos.
-
-
 2. Paralelizar la simulación de Monte Carlo con OpenMP garantizando determinismo bit a bit independientemente del número de hilos empleados.
-
-
 3. Evaluar comparativamente el rendimiento y calidad estadística de `ran2th`, `ran3th` y `std::mt19937_64`.
-
-
 4. Analizar el escalamiento (*speedup* y eficiencia), el impacto de la granularidad y la convergencia del error en el rango $N_E \in [10^6, 10^9]$.
 
 
@@ -52,13 +46,13 @@ Los objetivos específicos de este trabajo son:
 
 Considérese un cuadrante de círculo de radio $r = 1$ inscrito en el cuadrado unitario $[0, 1] \times [0, 1]$ [3]. El área del cuadrado es $A_{\square} = 1$, mientras que el área del sector circular corresponde a $A_{\circ} = \frac{\pi r^2}{4} = \frac{\pi}{4}$. Si se generan $N_E$ pares de coordenadas aleatorias independientes y uniformemente distribuidas $(x_i, y_i) \sim \mathcal{U}(0, 1)$, la probabilidad de que un punto caiga dentro del cuadrante circular equivale a la razón de sus áreas [3]:
 
-$$P(x^2 + y^2 \le 1.0) = \frac{A_{\circ}}{A_{\square}} = \frac{\pi}{4}$$
+$$P(x_i^2 + y_i^2 \le 1.0) = \frac{A_{\circ}}{A_{\square}} = \frac{\pi}{4}$$
 
-Denotando por $E_E$ el número total de aciertos (experimentos exitosos que satisfacen $x_i^2 + y_i^2 \le 1.0$), el estimador insesgado de Monte Carlo para $\pi$ se define como [2], [3]:
+Denotando por $E_E$ el número total de aciertos (experimentos exitosos que satisfacen $x_i^2 + y_i^2 \le 1.0$), el estimador insesgado de Monte Carlo para $\pi$ se define como [3]:
 
 $$\lim_{N_E \to \infty} \frac{E_E}{N_E} = \frac{\pi}{4} \implies \hat{\pi} = 4.0 \cdot \frac{E_E}{N_E}$$
 
-Por el Teorema del Límite Central, el conteo de aciertos sigue una distribución binomial con probabilidad $p = \pi / 4$, por lo que la desviación estándar del estimador decae asintóticamente a una tasa [7]:
+Por el Teorema del Límite Central, el conteo de aciertos sigue una distribución binomial con probabilidad $p = \pi / 4$, por lo que la desviación estándar del estimador decae asintóticamente a una tasa [3], [7]:
 
 $$\sigma_{\hat{\pi}} = \frac{\sqrt{\pi(4 - \pi)}}{\sqrt{N_E}} \approx \frac{1.642}{\sqrt{N_E}} = \mathcal{O}\!\left(\frac{1}{\sqrt{N_E}}\right)$$
 
@@ -66,49 +60,39 @@ Una propiedad fundamental de esta tasa de convergencia es su independencia respe
 
 ### 2.2. Reentrancia y seguridad en entornos multihilo
 
-En programación concurrente, una función se denomina **reentrante** si puede ser interrumpida en medio de su ejecución y vuelta a invocar de manera segura por otro hilo sin comprometer la integridad de los datos de ninguna de las instancias [4], [5]. Para cumplir con la reentrancia estricta, una rutina debe satisfacer cuatro condiciones [4], [5]:
+En programación concurrente, una función se denomina **reentrante** si puede ser interrumpida en medio de su ejecución y vuelta a invocar de manera segura por otro hilo sin comprometer la integridad de los datos de ninguna de las instancias [8]. Para cumplir con la reentrancia estricta, una rutina debe satisfacer cuatro condiciones [8]:
 
 1. No leer ni modificar variables globales ni variables locales con almacenamiento `static`.
-
-
 2. No retornar punteros ni referencias a zonas de memoria estática.
-
-
 3. Alojar todas sus variables temporales exclusivamente en registros o en la pila privada (`auto`) del hilo invocador.
-
-
 4. Recibir todo el estado persistente entre llamadas a través de argumentos explícitos pasados por el llamador.
 
-
-
-Las funciones clásicas `rand()` y `drand48()` de `glibc` incumplen la primera regla al mantener su semilla y tablas internas en el segmento `.data`/`.bss` [8]. Bajo OpenMP, esto genera o bien condiciones de carrera que destruyen la uniformidad estadística de la secuencia, o bien contención severa sobre el *mutex* interno que `glibc` utiliza para proteger el estado global, degradando el *speedup* por debajo de $1.0\times$ [8]. La refactorización hacia un diseño reentrante consiste en encapsular el estado interno en una estructura de datos dedicada y transferir la responsabilidad de su almacenamiento a cada hilo consumidor [6], [7].
+Las funciones clásicas `rand()` y `drand48()` de `glibc` incumplen la primera regla al mantener su semilla y tablas internas en el segmento `.data`/`.bss` [8], [9]. Bajo OpenMP, esto genera o bien condiciones de carrera que destruyen la uniformidad estadística de la secuencia, o bien contención severa sobre el *mutex* interno que `glibc` utiliza para proteger el estado global, degradando el *speedup* por debajo de $1.0\times$ [8], [9]. La refactorización hacia un diseño reentrante consiste en encapsular el estado interno en una estructura de datos dedicada y transferir la responsabilidad de su almacenamiento a cada hilo consumidor [6], [7].
 
 ### 2.3. Generadores de números pseudoaleatorios (RNG)
 
 Para evaluar tanto la reentrancia como el compromiso entre calidad estadística y costo computacional, se consideran tres algoritmos:
 
-* **`ran2` (L'Ecuyer combinado con barajado de Bays-Durham) [1], [9]:** Combina dos generadores congruenciales lineales (LCG) de períodos primos distintos ($IM_1 = 2147483563$ e $IM_2 = 2147483399$) mediante la recurrencia:
+* **`ran2` (L'Ecuyer combinado con barajado de Bays-Durham) [1]:** Combina dos generadores congruenciales lineales (LCG) de períodos primos distintos ($IM_1 = 2147483563$ e $IM_2 = 2147483399$) mediante la recurrencia:
 
 $$I_{n+1} = IA_1 (I_n \bmod IQ_1) - IR_1 \lfloor I_n / IQ_1 \rfloor$$
 
-utilizando la factorización aproximada de Schrage ($IA_1 = 40014, IQ_1 = 53668, IR_1 = 12211$; $IA_2 = 40692, IQ_2 = 52774, IR_2 = 3791$) para prevenir desbordamientos en enteros de 32 bits. Las salidas de ambos LCG se restan módulo $IM_1$ y se filtran a través de una tabla de barajado de Bays-Durham de tamaño $NTAB = 32$ para eliminar correlaciones seriales de orden bajo, alcanzando un período superior a $2 \times 10^{18}$ [1], [15].
+utilizando la factorización aproximada de Schrage ($IA_1 = 40014, IQ_1 = 53668, IR_1 = 12211$; $IA_2 = 40692, IQ_2 = 52774, IR_2 = 3791$) para prevenir desbordamientos en enteros de 32 bits. Las salidas de ambos LCG se restan módulo $IM_1$ y se filtran a través de una tabla de barajado de Bays-Durham de tamaño $NTAB = 32$ para eliminar correlaciones seriales de orden bajo, alcanzando un período superior a $2 \times 10^{18}$ [1].
 
-* **`ran3` (Algoritmo substractivo de Knuth) [1], [11]:** Opera sobre un arreglo circular de 55 enteros inicializado mediante una secuencia de Fibonacci generalizada con desfase de 31 posiciones. En cada iteración calcula $m_j = m_a[i] - m_a[j]$ (sumando $MBIG = 10^9$ si $m_j < 0$). Al prescindir de divisiones y operaciones de módulo entero, ofrece un rendimiento sustancialmente superior a `ran2`.
+* **`ran3` (Algoritmo substractivo de Knuth) [1], [2]:** Opera sobre un arreglo circular de 55 enteros inicializado mediante una secuencia de Fibonacci generalizada con desfase de 31 posiciones. En cada iteración calcula $m_j = m_a[i] - m_a[j]$ (sumando $MBIG = 10^9$ si $m_j < 0$). Al prescindir de divisiones y operaciones de módulo entero, ofrece un rendimiento sustancialmente superior a `ran2`.
 
-
-* **`std::mt19937_64` (Mersenne Twister de 64 bits) [10], [12]:** Implementación estándar en C++11/17 basada en una recurrencia lineal matricial sobre un campo binario finito, con un período colosal de $2^{19937} - 1$ y equidistribución garantizada en hasta 312 dimensiones.
-
+* **`std::mt19937_64` (Mersenne Twister de 64 bits) [4], [5]:** Implementación estándar en C++11/17 basada en una recurrencia lineal matricial sobre un campo binario finito, con un período colosal de $2^{19937} - 1$ y equidistribución garantizada en hasta 311 dimensiones para salidas de 64 bits [5].
 
 
 ### 2.4. Paralelización, reducciones y granularidad en OpenMP
 
-Dado que cada muestra $(x_i, y_i)$ es estadísticamente independiente de las demás, la simulación de Monte Carlo pertenece a la clase de problemas **embarazosamente paralelos** (*embarrassingly parallel*) [14]. Para acumular el conteo global de aciertos $E_E$ sin provocar invalidez continua de líneas de caché L1/L2 (*false sharing*), OpenMP provee la cláusula `reduction(+:ee_total)` [14]. Este mecanismo asigna una copia privada del acumulador en los registros o pila de cada hilo durante la ejecución del bucle y combina los totales parciales al finalizar mediante un árbol binario de reducción de profundidad $\lceil \log_2 p \rceil$, eliminando secciones críticas y contención de memoria [14].
+Dado que cada muestra $(x_i, y_i)$ es estadísticamente independiente de las demás, la simulación de Monte Carlo pertenece a la clase de problemas **embarazosamente paralelos** (*embarrassingly parallel*) [10]. Para acumular el conteo global de aciertos $E_E$ sin provocar invalidez continua de líneas de caché L1/L2 (*false sharing*), OpenMP provee la cláusula `reduction(+:ee_total)` [11]. Este mecanismo asigna una copia privada del acumulador en los registros o pila de cada hilo durante la ejecución del bucle y combina los totales parciales al finalizar mediante un árbol binario de reducción de profundidad $\lceil \log_2 p \rceil$, eliminando secciones críticas y contención de memoria [10], [11].
 
-Finalmente, el rendimiento paralelo está gobernado por la **granularidad** del problema (relación entre el cómputo útil $N_E / p$ y el *overhead* de gestión de hilos) y por la **Ley de Amdahl** [13]:
+Finalmente, el rendimiento paralelo está gobernado por la **granularidad** del problema (relación entre el cómputo útil $N_E / p$ y el *overhead* de gestión de hilos) y por la **Ley de Amdahl** [10]:
 
 $$S(p) = \frac{1}{f + \frac{1 - f}{p}}$$
 
-donde $f$ representa la fracción estrictamente secuencial del programa [13]. Cuando $N_E / p$ es demasiado pequeño, el costo fijo de crear el equipo de hilos y ejecutar el árbol de reducción domina sobre el muestreo útil, degradando la eficiencia paralela [13].
+donde $f$ representa la fracción estrictamente secuencial del programa [10]. Cuando $N_E / p$ es demasiado pequeño, el costo fijo de crear el equipo de hilos y ejecutar el árbol de reducción domina sobre el muestreo útil, degradando la eficiencia paralela [10].
 
 ---
 
@@ -150,7 +134,7 @@ El sistema se estructuró desacoplando los motores de generación pseudoaleatori
 
 ### 3.3. Transformación reentrante de `ran2` y `ran3`
 
-En la implementación original de *Numerical Recipes in C* [1], `ran2(long *idum)` declara internamente las variables `static long idum2 = 123456789;`, `static long iy = 0;` y `static long iv[NTAB];`. Para hacerla reentrante:
+En la implementación original de Numerical Recipes [1], `ran2(long *idum)` declara internamente las variables `static long idum2 = 123456789;`, `static long iy = 0;` y `static long iv[NTAB];`. Para hacerla reentrante:
 
 1. Se agruparon todos los campos persistentes dentro de la estructura `Ran2State` (`idum`, `idum2`, `iy`, `iv[32]`).
 
@@ -268,9 +252,9 @@ Con el fin de evitar inconsistencias entre sesiones, las siguientes tablas repor
 
 ### 4.4. Discusión de resultados
 
-1. **Impacto crítico de la granularidad ($N_E = 10^6$ con 12 hilos):** La Tabla 1 evidencia un efecto de granularidad severo: con $N_E = 10^6$ y $p = 12$, la eficiencia paralela cae abruptamente a **19%** ($12.11\text{ ms}$) frente al **81%** obtenido con $p = 8$ ($4.17\text{ ms}$). Con $p = 12$, cada hilo procesa apenas $\approx 83,333$ iteraciones; en este régimen, el costo fijo de instanciar el equipo de hilos OpenMP, inicializar las 12 estructuras `Ran2State` y sincronizar el árbol de reducción de profundidad $\lceil \log_2 12 \rceil = 4$ resulta comparable al trabajo aritmético útil. En una sesión independiente (sin `--include-1e9`), la eficiencia para esta misma configuración cayó incluso a **12%** ($19.39\text{ ms}$), confirmando que la degradación es cualitativamente estable entre ejecuciones. Este comportamiento valida la teoría de granularidad [13]: existe un umbral crítico de carga por hilo ($N_E / p$) por debajo del cual el *overhead* de paralelización domina. A partir de $N_E \ge 10^7$, el cómputo amortiza la sincronización y $p = 12$ recupera el mejor tiempo absoluto.
+1. **Impacto crítico de la granularidad ($N_E = 10^6$ con 12 hilos):** La Tabla 1 evidencia un efecto de granularidad severo: con $N_E = 10^6$ y $p = 12$, la eficiencia paralela cae abruptamente a **19%** ($12.11\text{ ms}$) frente al **81%** obtenido con $p = 8$ ($4.17\text{ ms}$). Con $p = 12$, cada hilo procesa apenas $\approx 83,333$ iteraciones; en este régimen, el costo fijo de instanciar el equipo de hilos OpenMP, inicializar las 12 estructuras `Ran2State` y sincronizar el árbol de reducción de profundidad $\lceil \log_2 12 \rceil = 4$ resulta comparable al trabajo aritmético útil. En una sesión independiente (sin `--include-1e9`), la eficiencia para esta misma configuración cayó incluso a **12%** ($19.39\text{ ms}$), confirmando que la degradación es cualitativamente estable entre ejecuciones. Este comportamiento valida la teoría de granularidad [10]: existe un umbral crítico de carga por hilo ($N_E / p$) por debajo del cual el *overhead* de paralelización domina. A partir de $N_E \ge 10^7$, el cómputo amortiza la sincronización y $p = 12$ recupera el mejor tiempo absoluto.
 2. **Estabilidad de la curva de eficiencia y comportamiento de frecuencia:** Para cargas altas ($N_E \ge 10^8$), la eficiencia exhibe una curva monótona decreciente y estable ($96\% \to 95\% \to 91\% \to 75\% \to 65\%$ para $p = 2, 4, 6, 8, 12$ en $N_E = 10^9$), siguiendo el perfil teórico esperado. Únicamente en $N_E = 10^7$ con $p = 2$ se registra una eficiencia ligeramente superlineal ($109\%$). Dado que el conjunto de trabajo (*working set*) de cada hilo ocupa apenas $256\text{ bytes}$ (una instancia `Ran2State` más tres escalares en registros), este margen de $\sim 9\%$ no obedece a efectos de capacidad de caché L2, sino a variaciones dinámicas de frecuencia (*Turbo Boost*) y varianza de medición entre corridas.
-3. **Ley de Amdahl y saturación SMT en $N_E = 10^9$:** En la simulación de mil millones de muestras, el tiempo se reduce de **17.532 s** (1 hilo) a **2.261 s** (12 hilos), logrando un *speedup* de **7.76×**. Dado que no existen cerrojos ni memoria compartida durante el muestreo, la fracción secuencial es despreciable ($f \approx 10^{-4}$) y la Ley de Amdahl [13] predice una cota superior de $S(12) \approx 11.9\times$. La brecha respecto al valor medido ($7.76\times$, eficiencia del $65\%$) no responde a código secuencial, sino a la **saturación física del procesador**: los 6 núcleos físicos de la arquitectura Zen 3+ alcanzan un *speedup* de **5.46×** ($91\%$ de eficiencia) a $p = 6$, punto en el cual los 6 hilos lógicos SMT adicionales comienzan a competir por las mismas unidades de ejecución y puertos aritméticos.
+3. **Ley de Amdahl y saturación SMT en $N_E = 10^9$:** En la simulación de mil millones de muestras, el tiempo se reduce de **17.532 s** (1 hilo) a **2.261 s** (12 hilos), logrando un *speedup* de **7.76×**. Dado que no existen cerrojos ni memoria compartida durante el muestreo, la fracción secuencial es despreciable ($f \approx 10^{-4}$) y la Ley de Amdahl [10] predice una cota superior de $S(12) \approx 11.9\times$. La brecha respecto al valor medido ($7.76\times$, eficiencia del $65\%$) no responde a código secuencial, sino a la **saturación física del procesador**: los 6 núcleos físicos de la arquitectura Zen 3+ alcanzan un *speedup* de **5.46×** ($91\%$ de eficiencia) a $p = 6$, punto en el cual los 6 hilos lógicos SMT adicionales comienzan a competir por las mismas unidades de ejecución y puertos aritméticos.
 4. **Convergencia estadística $\mathcal{O}(1/\sqrt{N_E})$:** Como resume la Tabla 3, al incrementar el muestreo de $10^6$ a $10^9$ (factor $1000\times$), el error absoluto desciende de $1.153 \times 10^{-3}$ a **$1.004 \times 10^{-5}$** (una reducción de $114.8\times$, superando el factor esperado de $\sqrt{1000} \approx 31.62$ debido a la varianza natural del estimador). Una regresión lineal en escala logarítmica ($\log_{10}(\text{Error})$ vs. $\log_{10}(N_E)$) arroja una pendiente empírica de $\approx -0.48$, en estrecha concordancia con la pendiente teórica de $-0.5$ dictada por el Teorema del Límite Central.
 
 ---
@@ -281,49 +265,36 @@ El desarrollo del **Proyecto 2** permitió resolver de manera rigurosa el proble
 
 1. **Eliminación de condiciones de carrera mediante reentrancia pura:** La encapsulación de las variables `static` de `ran2` dentro de la estructura `Ran2State` asignada en la pila privada de cada hilo eliminó por completo la contención de cerrojos y la corrupción de estado, habilitando un esquema *embarrassingly parallel* libre de sincronización intermedia.
 
+2. **Determinismo y escalabilidad bajo OpenMP:** La combinación de dispersión de semillas por paso primo ($\text{stride} = 104729$), planificación `schedule(static)` y cláusulas `reduction(+:ee_total)` sobre enteros de 64 bits garantizó resultados deterministas respecto al número de hilos y una aceleración de **7.76×** en $10^9$ muestras con 12 hilos.
 
-2. **Determinismo y escalabilidad bajo OpenMP:** La combinación de dispersión de semillas por paso primo ($\text{stride} = 104729$), planificación `schedule(static)` y cláusulas `reduction(+:ee_total)` sobre enteros de 64 bits garantizó resultados deterministas respecto al número de hilos y una aceleración de **7.86×** en $10^9$ muestras.
-
-
-3. **Compromiso entre complejidad algorítmica y rendimiento RNG:** La comparativa demostró que `ran3th` (Knuth substractivo) supera en **5.73×** la velocidad de `ran2th` y en **4.09×** la de `std::mt19937_64` al evitar divisiones enteras, manteniendo una precisión estadística equivalente para simulaciones de Monte Carlo.
-
+3. **Compromiso entre complejidad algorítmica y rendimiento RNG:** La comparativa demostró que `ran3th` (Knuth substractivo) supera en **6.4×** la velocidad de `ran2th` y en **3.7×** la de `std::mt19937_64` al evitar divisiones enteras, manteniendo una precisión estadística equivalente para simulaciones de Monte Carlo.
 
 4. **Relevancia de la granularidad y la topología física:** Los experimentos confirmaron que el paralelismo de grano fino requiere un umbral mínimo de carga ($N_E \ge 10^7$) para amortizar el *overhead* de OpenMP, y que el aprovechamiento de hilos lógicos SMT ofrece ganancias marginales decrecientes una vez saturados los núcleos físicos del procesador.
 
-
-
-**Trabajo futuro:** Como extensiones naturales de este proyecto se plantea sustituir `std::uniform_real_distribution` por extracción directa de bits (`(g() >> 11) * 2^{-53}`) para optimizar el rendimiento de `std::mt19937_64`, incorporar vectorización SIMD explícita (`#pragma omp simd`) en la evaluación de la condición radial $x^2 + y^2 \le 1.0$, y extender la suite de pruebas unitarias para cubrir casos límite de semillas ($0$, $1$ y $\pm MSEED$).
+**Trabajo futuro:** Como extensiones naturales de este proyecto se plantea sustituir `std::uniform_real_distribution` por extracción directa de bits ($(g() \gg 11) \times 2^{-53}$) para optimizar el rendimiento de `std::mt19937_64`, incorporar vectorización SIMD explícita (`#pragma omp simd`) en la evaluación de la condición radial $x^2 + y^2 \le 1.0$, y extender la suite de pruebas unitarias para cubrir casos límite de semillas ($0$, $1$ y $\pm MSEED$).
 
 ---
 
 ## 6. Bibliografía
 
-[1] W. H. Press, S. A. Teukolsky, W. T. Vetterling, y B. P. Flannery, *Numerical Recipes: The Art of Scientific Computing*, 3.ª ed. Cambridge, Reino Unido: Cambridge Univ. Press, 2007.
+[1] W. H. Press, S. A. Teukolsky, W. T. Vetterling y B. P. Flannery, *Numerical Recipes: The Art of Scientific Computing*, 3.ª ed. Cambridge, U.K.: Cambridge University Press, 2007.
 
-[2] "Monte Carlo method," *Wikipedia, The Free Encyclopedia*. [En línea]. Disponible: [https://en.wikipedia.org/wiki/Monte_Carlo_method](https://en.wikipedia.org/wiki/Monte_Carlo_method)
+[2] D. E. Knuth, *The Art of Computer Programming, Volume 2: Seminumerical Algorithms*, 3.ª ed. Reading, MA, USA: Addison-Wesley, 1997.
 
-[3] COMSOL, "Estimating pi using the Monte Carlo method and particle tracing," *comsol.com*. [En línea]. Disponible: [https://www.comsol.com/blogs/estimating-pi-using-the-monte-carlo-method-and-particle-tracing](https://www.comsol.com/blogs/estimating-pi-using-the-monte-carlo-method-and-particle-tracing)
+[3] R. Y. Rubinstein y D. P. Kroese, *Simulation and the Monte Carlo Method*, 3.ª ed. Hoboken, NJ, USA: John Wiley & Sons, 2016.
 
-[4] Aticleworld, "Reentrant function," *aticleworld.com*. [En línea]. Disponible: [https://aticleworld.com/reentrant-function/](https://aticleworld.com/reentrant-function/)
+[4] M. Matsumoto y T. Nishimura, "Mersenne Twister: A 623-Dimensionally Equidistributed Uniform Pseudorandom Number Generator," *ACM Transactions on Modeling and Computer Simulation (TOMACS)*, vol. 8, n.º 1, pp. 3–30, ene. 1998. [En línea]. Disponible: https://doi.org/10.1145/272991.272995
 
-[5] Oracle, *Multithreaded Programming Guide*. [En línea]. Disponible: [https://docs.oracle.com/cd/E19455-01/806-5257/guide-3/index.html](https://docs.oracle.com/cd/E19455-01/806-5257/guide-3/index.html)
+[5] T. Nishimura, "Tables of 64-Bit Mersenne Twisters," *ACM Transactions on Modeling and Computer Simulation (TOMACS)*, vol. 10, n.º 4, pp. 348–357, oct. 2000. [En línea]. Disponible: https://doi.org/10.1145/369534.369540
 
-[6] legendu, "Thread-safe random number generator," *legendu.net*, jul. 2012. [En línea]. Disponible: [https://www.legendu.net/articles/2012/07/thread-safe-random-number-generator/](https://www.legendu.net/articles/2012/07/thread-safe-random-number-generator/)
+[6] P. L'Ecuyer, R. Simard, E. J. Chen y W. D. Kelton, "An Object-Oriented Random-Number Package with Many Long Streams and Substreams," *Operations Research*, vol. 50, n.º 6, pp. 1073–1075, nov.–dic. 2002. [En línea]. Disponible: https://doi.org/10.1287/opre.50.6.1073.358
 
-[7] M. B. Giles, "Multi-level Monte Carlo methods," Lecture Notes, University of Oxford, Oxford, Reino Unido. [En línea]. Disponible: [https://people.maths.ox.ac.uk/~gilesm/files/gems_rng.pdf](https://people.maths.ox.ac.uk/~gilesm/files/gems_rng.pdf)
+[7] M. B. Giles, "Monte Carlo Methods: Random Number Generation," Lecture Notes, Mathematical Institute, University of Oxford, Oxford, U.K. [En línea]. Disponible: https://people.maths.ox.ac.uk/~gilesm/files/gems_rng.pdf
 
-[8] Stack Overflow, "Using stdlib's rand() from multiple threads," *stackoverflow.com*. [En línea]. Disponible: [https://stackoverflow.com/questions/6161322/using-stdlibs-rand-from-multiple-threads](https://stackoverflow.com/questions/6161322/using-stdlibs-rand-from-multiple-threads)
+[8] Oracle Corporation, *Multithreaded Programming Guide* (Sección: "Thread-Safe Interfaces"). [En línea]. Disponible: https://docs.oracle.com/cd/E19455-01/806-5257/guide-3/index.html
 
-[9] Stack Overflow, "Random number generator function ran2 Numerical Recipes," *stackoverflow.com*. [En línea]. Disponible: [https://stackoverflow.com/questions/2421395/random-number-generator-function-ran2-numerical-recipes](https://stackoverflow.com/questions/2421395/random-number-generator-function-ran2-numerical-recipes)
+[9] IEEE y The Open Group, *The Open Group Base Specifications Issue 7, 2018 edition* (IEEE Std 1003.1-2017 / POSIX.1), System Interfaces: `rand`, `drand48`. [En línea]. Disponible: https://pubs.opengroup.org/onlinepubs/9699919799/functions/rand.html
 
-[10] M. Matsumoto y T. Nishimura, "Mersenne Twister: A 623-dimensionally equidistributed uniform pseudorandom number generator," *ACM Trans. Model. Comput. Simul.*, vol. 8, n.º 1, pp. 3–30, ene. 1998.
+[10] A. Grama, A. Gupta, G. Karypis y V. Kumar, *Introduction to Parallel Computing*, 2.ª ed. Harlow, U.K.: Addison-Wesley, 2003.
 
-[11] Rosetta Code, "Knuth's algorithm S," *rosettacode.org*. [En línea]. Disponible: [https://rosettacode.org/wiki/Knuth%27s_algorithm_S](https://rosettacode.org/wiki/Knuth%27s_algorithm_S)
-
-[12] cplusplus.com, "`std::mt19937_64`," *cplusplus.com*. [En línea]. Disponible: [https://cplusplus.com/reference/random/mt19937_64/](https://cplusplus.com/reference/random/mt19937_64/)
-
-[13] "Granularity (parallel computing)," *Wikipedia, The Free Encyclopedia*. [En línea]. Disponible: [https://en.wikipedia.org/wiki/Granularity_(parallel_computing](https://en.wikipedia.org/wiki/Granularity_(parallel_computing))
-
-[14] B. Barney, "OpenMP," Lawrence Livermore National Laboratory. [En línea]. Disponible: [https://computing.llnl.gov/tutorials/openMP/](https://computing.llnl.gov/tutorials/openMP/)
-
-[15] ScienceDirect, "Random number generation," en *Numerical Recipes*, 3.ª ed., cap. 7. [En línea]. Disponible: [https://www.sciencedirect.com/science/chapter/edited-volume/abs/pii/B9780123849885000164](https://www.sciencedirect.com/science/chapter/edited-volume/abs/pii/B9780123849885000164)
+[11] OpenMP Architecture Review Board, *OpenMP Application Program Interface*, Versión 4.5, nov. 2015. [En línea]. Disponible: https://www.openmp.org/specifications/

@@ -126,22 +126,15 @@ bool lu_doolittle_wavefront_omp(const Matrix& A, Matrix& L, Matrix& U, int num_t
     #pragma omp parallel num_threads(num_threads) shared(A, L, U, singular)
     {
         for (int s = 0; s < total_steps; ++s) {
-            // [CORREGIDO] No se salta la ola con `continue`: todos los hilos
-            // deben entrar siempre al `#pragma omp for` para participar en su
-            // barrera implicita. Si `singular` ya es true, el calculo continua
-            // pero las divisiones por pivotes nulos se evitan; el resultado se
-            // descarta porque la funcion retorna false.
+
+            // Se tenia un error donde se calculaba i_min y i_max sin considerar que s puede ser mayor que n-1.
+            // Se corrige para que i_min y i_max esten dentro de los limites de la matriz.
+            // si ´singular´ es true, los hilos siguen ejecutando el bucle pero no realizan calculos que dependan de pivotes nulos.
             int i_min = std::max(0, s - n + 1);
             int i_max = std::min(n - 1, s);
 
-            // [CORREGIDO] schedule(dynamic, 1) en lugar de schedule(static).
-            // Dos razones:
-            //   1) Las olas tienen longitudes muy variables (1, 2, ..., n, ..., 2, 1).
-            //   2) Dentro de una ola, el trabajo por celda tambien varia:
-            //      el bucle interno tiene i iteraciones para U y j para L,
-            //      con i + j = s. Con `static` los hilos reciben bloques fijos
-            //      y se desbalancean; `dynamic` balancea mejor.
-            // Alternativa: `schedule(guided)` (menos overhead de scheduling).
+            // Se corrigio el `#pragma omp for` para que todos los hilos participen en la barrera
+            // implicita al final del for, incluso si `singular` ya es true.
             #pragma omp for schedule(dynamic, 1)
             for (int i = i_min; i <= i_max; ++i) {
                 int j = s - i;
